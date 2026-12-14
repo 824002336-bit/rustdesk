@@ -30,6 +30,12 @@ import sys
 import shutil
 import base64
 
+# Windows CI 默认 cp1252，中文日志会导致 UnicodeEncodeError；强制 UTF-8 输出
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except AttributeError:
+    pass
+
 BRAND = "LucaDesk"
 BRAND_LOW = BRAND.lower()
 SERVER = ""  # 私有 ID 服务器，如 rd.example.com:21116；留空则保持官方兜底
@@ -79,7 +85,7 @@ def apply(root, report):
     for rel, rules in build_rules():
         path = os.path.join(root, rel)
         if not os.path.isfile(path):
-            report.append(("MISS", rel, "文件不存在"))
+            report.append(("MISS", rel, "file not found"))
             continue
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -94,7 +100,7 @@ def apply(root, report):
         if text != orig:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
-            report.append(("WRITE", rel, "共替换 %d 处" % hits))
+            report.append(("WRITE", rel, "%d replacements" % hits))
 
     here = os.path.dirname(os.path.abspath(__file__))
     ico = os.path.join(here, ICON_SRC)
@@ -111,12 +117,12 @@ def apply(root, report):
         shutil.copy2(ico, dst)
         report.append(("ICON", ICON_DST, "%d bytes" % os.path.getsize(ico)))
     else:
-        report.append(("MISS", ICON_DST, "图标源或目标目录不存在"))
+        report.append(("MISS", ICON_DST, "icon source or target dir missing"))
 
 
 def main():
     if len(sys.argv) < 2:
-        print("用法: python rebrand.py <rustdesk源码根目录> [品牌名] [私有ID服务器域名]")
+        print("Usage: python rebrand.py <root> [brand] [server]")
         sys.exit(1)
     global BRAND, BRAND_LOW, SERVER
     root = sys.argv[1]
@@ -126,7 +132,7 @@ def main():
     if len(sys.argv) > 3 and sys.argv[3]:
         SERVER = sys.argv[3]
     if not os.path.isdir(root):
-        print("错误: 目录不存在:", root)
+        print("ERROR: dir not found:", root)
         sys.exit(1)
     report = []
     apply(root, report)
