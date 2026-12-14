@@ -104,6 +104,7 @@ jobs:
         with:
           toolchain: ${{ env.SCITER_RUST_VERSION }}
           targets: x86_64-pc-windows-msvc
+          components: rustfmt
 
       # 7. 安装 vcpkg 及 C/C++ 依赖（ffmpeg 等，耗时最长）
       - name: Setup vcpkg
@@ -112,6 +113,12 @@ jobs:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
       - name: Install vcpkg deps
         shell: bash
+        env:
+          # ffmpeg 在 vcpkg.json 里标记为 host:true，必须装到与 target 相同的 static triplet，
+          # 否则头文件落在 x64-windows/include，hwcodec 编译时找不到 libavutil/libavcodec。
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+          # 禁用二进制缓存，强制重装 ffmpeg 到正确的 static 目录（避免命中之前错装的缓存）。
+          VCPKG_BINARY_SOURCES: clear
         run: |
           $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
 
