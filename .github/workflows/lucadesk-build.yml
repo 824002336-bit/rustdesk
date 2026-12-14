@@ -122,13 +122,21 @@ jobs:
         run: |
           $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
 
-      # 8. 生成 bridge（flutter_rust_bridge 代码）
+      # 8. 生成 bridge（flutter_rust_bridge 代码）—— 官方 bridge.yml 原样流程
+      #    注意: bridge_generated.rs 不入库, 必须用 codegen 现场生成, 否则 cargo build 报
+      #    "file not found for module bridge_generated" + EventToUI IntoIntoDart 未实现。
       - name: Generate bridge
         shell: bash
         run: |
-          cd flutter
-          flutter pub get
-          dart run build_runner build --delete-conflicting-outputs
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features "uuid" --locked
+          (cd flutter && flutter pub get)
+          "$HOME/.cargo/bin/flutter_rust_bridge_codegen" \
+            --rust-input ./src/flutter_ffi.rs \
+            --dart-output ./flutter/lib/generated_bridge.dart \
+            --c-output ./flutter/macos/Runner/bridge_generated.h
+          cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+          test -s ./src/bridge_generated.rs && test -s ./flutter/lib/generated_bridge.dart \
+            && echo "Bridge generated OK."
 
       # 9. 编译（portable，含 hwcodec + vram 硬解）
       - name: Build LucaDesk
