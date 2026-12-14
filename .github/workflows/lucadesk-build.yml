@@ -88,10 +88,14 @@ jobs:
       - name: Restore custom Flutter engine
         shell: pwsh
         run: |
+          # precache 会创建 engine artifacts 目标目录；缺这步 mv 会因目标不存在而失败
+          flutter precache --windows
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
           if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'engine SHA256 mismatch' }
-          Expand-Archive windows-x64-release.zip -DestinationPath windows-x64-release
-          $eng = "$env:RUNNER_TOOL_CACHE\flutter\stable-$env:FLUTTER_VERSION-x64\bin\cache\artifacts\engine\windows-x64-release"
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+          # 用运行时 FLUTTER_ROOT，避免硬编码目录层级出错（实测含 /flutter 一层）
+          $eng = "$env:FLUTTER_ROOT\bin\cache\artifacts\engine\windows-x64-release"
+          if (-not (Test-Path $eng)) { throw "engine dir not found: $eng" }
           mv -Force windows-x64-release/* $eng
 
       # 6. 安装 Rust
