@@ -1,0 +1,152 @@
+# ============================================================
+# LucaDesk 私有自编译工作流（Windows x64）
+# ------------------------------------------------------------
+# 放在你 fork 的仓库：.github/workflows/lucadesk-build.yml
+# 同时把 rebrand.py 和 app_icon.ico 放到仓库根目录
+#
+# 触发方式（任选其一）：
+#   1) Actions 页面 → 选本工作流 → Run workflow → 填版本号
+#   2) 本地打 tag 并 push：git tag v3.4.0 && git push origin v3.4.0
+#
+# 产物：编译完成后到本仓库 Actions → 该次运行 → Artifacts
+#       下载 lucadesk-windows-x64，解压即 LucaDesk.exe
+# ============================================================
+name: LucaDesk Build (Windows x64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（如 3.4.0）'
+        required: true
+        default: '3.4.0'
+      server:
+        description: '私有ID服务器域名（如 rd.example.com:21116），留空则客户端运行时手填'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+env:
+  FLUTTER_VERSION: "3.24.5"
+  SCITER_RUST_VERSION: "1.75"
+  LLVM_VERSION: "15.0.6"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  VERSION: ${{ github.event.inputs.version || '3.4.0' }}
+  SERVER: ${{ github.event.inputs.server || '' }}
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      # 1a. checkout 本仓库的 LucaDesk 配置文件到临时目录 _config/
+      #     （只有 rebrand.py / app_icon.ico / workflow，体积小）
+      - name: Checkout LucaDesk config
+        uses: actions/checkout@v4
+        with:
+          path: _config
+
+      # 1b. checkout 官方 RustDesk 1.5.5 源码到根目录（含子模块）
+      #     checkout 会清理根目录，但不会动 _config/ 子目录
+      - name: Checkout upstream RustDesk source
+        uses: actions/checkout@v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: 1.5.5
+          submodules: recursive
+          fetch-depth: 0
+
+      # 1c. 把配置文件放进源码根目录
+      - name: Stage branding files
+        shell: bash
+        run: |
+          cp _config/rebrand.py ./rebrand.py
+          cp _config/app_icon.ico.b64 ./app_icon.ico.b64
+
+      # 2. 品牌化：改应用名/公司名/图标（等长替换，已本地验证命中）
+      - name: Apply LucaDesk branding
+        shell: bash
+        run: |
+          python rebrand.py . LucaDesk "${{ env.SERVER }}"
+          grep -q '"LucaDesk".to_owned()' libs/hbb_common/src/config.rs
+          grep -q 'VALUE "ProductName", "LucaDesk"' flutter/windows/runner/Runner.rc
+          grep -q '"LucaDesk"' flutter/lib/desktop/widgets/tabbar_widget.dart
+          echo "Branding verified. Server preset: ${{ env.SERVER }} (empty = configure in client)"
+
+      # 3. 安装 LLVM / Clang
+      - name: Install LLVM
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      # 4. 安装 Flutter 3.24.5
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      # 5. 替换 rustdesk 定制 Flutter engine（Windows x64 必需）
+      - name: Restore custom Flutter engine
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'engine SHA256 mismatch' }
+          Expand-Archive windows-x64-release.zip -DestinationPath windows-x64-release
+          $eng = "$env:RUNNER_TOOL_CACHE\flutter\stable-$env:FLUTTER_VERSION-x64\bin\cache\artifacts\engine\windows-x64-release"
+          mv -Force windows-x64-release/* $eng
+
+      # 6. 安装 Rust
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.SCITER_RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+
+      # 7. 安装 vcpkg 及 C/C++ 依赖（ffmpeg 等，耗时最长）
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+      - name: Install vcpkg deps
+        shell: bash
+        run: |
+          $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
+
+      # 8. 生成 bridge（flutter_rust_bridge 代码）
+      - name: Generate bridge
+        shell: bash
+        run: |
+          cd flutter
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+
+      # 9. 编译（portable，含 hwcodec + vram 硬解）
+      - name: Build LucaDesk
+        shell: bash
+        run: |
+          python build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          mv ./flutter/build/windows/x64/runner/Release ./LucaDesk
+
+      # 10. 打包成独立 exe
+      - name: Pack portable exe
+        shell: bash
+        run: |
+          sed -i '/dpiAware/d' res/manifest.xml
+          cd libs/portable
+          pip3 install -r requirements.txt
+          python3 ./generate.py -f ../../LucaDesk/ -o . -e ../../LucaDesk/rustdesk.exe
+
+      # 11. 上传产物
+      - name: Upload LucaDesk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lucadesk-windows-x64
+          path: |
+            libs/portable/*.exe
+            LucaDesk/
+          if-no-files-found: error
