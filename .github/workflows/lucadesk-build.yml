@@ -42,15 +42,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      # 1a. checkout 本仓库的 LucaDesk 配置文件到临时目录 _config/
-      #     （只有 rebrand.py / app_icon.ico / workflow，体积小）
-      - name: Checkout LucaDesk config
-        uses: actions/checkout@v4
-        with:
-          path: _config
-
-      # 1b. checkout 官方 RustDesk 1.5.5 源码到根目录（含子模块）
-      #     checkout 会清理根目录，但不会动 _config/ 子目录
+      # 1a. checkout 官方 RustDesk 1.5.5 源码到根目录（含子模块）
       - name: Checkout upstream RustDesk source
         uses: actions/checkout@v4
         with:
@@ -58,14 +50,15 @@ jobs:
           ref: 1.5.5
           submodules: recursive
           fetch-depth: 0
-          clean: false
 
-      # 1c. 把配置文件放进源码根目录
+      # 1b. 从本仓库 raw 下载品牌化配置（rebrand.py + base64 图标）
+      #     公开仓库 raw 直链无需认证，避免二次 checkout 清理工作区
       - name: Stage branding files
         shell: bash
         run: |
-          cp _config/rebrand.py ./rebrand.py
-          cp _config/app_icon.ico.b64 ./app_icon.ico.b64
+          curl -fsSL https://raw.githubusercontent.com/824002336-bit/rustdesk/main/rebrand.py -o rebrand.py
+          curl -fsSL https://raw.githubusercontent.com/824002336-bit/rustdesk/main/app_icon.ico.b64 -o app_icon.ico.b64
+          test -s rebrand.py && test -s app_icon.ico.b64 && echo "Branding files staged."
 
       # 2. 品牌化：改应用名/公司名/图标（等长替换，已本地验证命中）
       - name: Apply LucaDesk branding
