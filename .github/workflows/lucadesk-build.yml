@@ -58,6 +58,7 @@ jobs:
           ref: 1.5.5
           submodules: recursive
           fetch-depth: 0
+          clean: false
 
       # 1c. 把配置文件放进源码根目录
       - name: Stage branding files
